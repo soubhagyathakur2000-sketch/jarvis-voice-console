@@ -1,2 +1,66 @@
-# jarvis-voice-console
-Windows voice assistant with local wake detection, Hindi and English speech, Gemini chat and optional desktop tools.
+# Jarvis Voice Console
+
+A Windows desktop assistant with a browser dashboard, local speech recognition and synthesis, and Gemini for conversation. Speak English, Hindi or Hinglish, type a question, or use the local shortcuts for time, date and simple arithmetic.
+
+**Status** \u00b7 Experimental Windows release. Run as a standard user on a trusted personal computer. This project publishes the custom console built alongside [OpenJarvis](https://github.com/open-jarvis/OpenJarvis). It runs in its own Python environment.
+
+## Start with text
+
+Use 64-bit Python 3.13 on Windows, a recent Chrome or Edge browser, and PowerShell in the extracted project folder.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\Start-Jarvis.cmd
+```
+
+Try **15 percent of 1000**. The local answer should be 150. Missing voice models may show a warning until you finish voice setup. Close the dashboard and press Ctrl+C in the launcher to stop the server.
+
+### Gemini conversation
+
+Get your own key from [Google AI Studio](https://aistudio.google.com/apikey). For a session-only key, use these commands in the same PowerShell window. The four-question check uses Gemini quota and may incur charges.
+
+```powershell
+$secret = Read-Host "Gemini API key" -AsSecureString
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
+.\.venv\Scripts\python.exe -I JarvisHUD.py --quality-test
+.\Start-Jarvis.cmd
+Remove-Item Env:GEMINI_API_KEY
+```
+
+An existing GEMINI_API_KEY environment variable is also recognized. GEMINI_MODEL optionally selects a preferred model. A passing check covers only the four sample prompts.
+
+## Enable voice
+
+1. Download [Kokoro ONNX model and voice files](https://github.com/thewh1teagle/kokoro-onnx/releases) named `kokoro-v1.0.onnx` and `voices-v1.0.bin`. Place both in `%USERPROFILE%\AppData\Local\JarvisVoiceConsole\KokoroBritish-v1`. Create the folder if needed.
+2. Cache the multilingual Whisper base model once with internet access.
+
+```powershell
+.\.venv\Scripts\python.exe -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8')"
+```
+
+3. Restart the launcher. Allow microphone access, enable hands-free mode, say **Jarvis**, wait for listening, then ask a question. Say **Jarvis, stop** during playback. Wake detection can miss speech or trigger unexpectedly. Use manual input when needed.
+
+## Optional Google account
+
+Install the libraries below. Set up a desktop OAuth client with the Gmail, Calendar, Tasks and Drive APIs enabled. Place your own `credentials.json` in `%LOCALAPPDATA%\JarvisVoiceConsole\google` and run the connector. Review the scopes before connecting. The connector can read mail and Drive data, compose mail and modify events and tasks. Its connection test prints account information locally.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib
+.\Connect-Google.cmd
+```
+
+## Privacy and permissions
+
+- The launcher binds to loopback. Keep the dashboard URL private. Do not expose the server to the public internet.
+- Speech processing runs locally. Gemini conversations can send transcripts, context and tool results to Google. Web searches and browsing contact external services.
+- Desktop tools can open apps and websites, find files, control media and lock the screen. Some actions run immediately. Review confirmation cards before approving changes.
+- Local databases, logs and Google tokens use the JarvisVoiceConsole data folder. The browser can retain preferences, and generated greetings may be cached next to the launcher. Never commit credentials, recordings or session links.
+
+## Development
+
+Run `.\.venv\Scripts\python.exe -m unittest -v test_console` for offline smoke tests. Report bugs with Windows and Python versions and redacted reproduction steps. Keep sensitive details out of public issues.
+
+## License
+
+[MIT](LICENSE) covers this repository's code. External models, libraries and cloud services have their own terms. This independent project does not distribute model weights, account credentials or the upstream OpenJarvis installation.
