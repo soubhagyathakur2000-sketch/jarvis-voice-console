@@ -18,3 +18,9 @@ __pycache__/
 jarvis-test-url.txt
 .vscode/
 .idea/
+
+*.dpapi
+*.cer
+*.pfx
+*.p12
+Privacy22/

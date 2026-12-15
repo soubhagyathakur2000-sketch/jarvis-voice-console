@@ -23,5 +23,25 @@ class ConsoleTests(unittest.TestCase):
             self.assertEqual(asyncio.run(hud.gemini_call(None, [], None))[-1], 401)
 
 
+    def test_hindi_voice(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import numpy as np
+        synth = Mock(return_value=(np.zeros(120), 24000))
+        with patch.object(hud, "voice", SimpleNamespace(create=synth)), patch.object(hud, "phonemes", str):
+            for choice in hud.HINDI_VOICES:
+                hud.make_audio("आज meeting है", "george", 1, choice)
+                self.assertEqual(synth.call_args.kwargs["voice"], choice)
+            hud.make_audio("Tomorrow", "george")
+            self.assertEqual(synth.call_args.kwargs["voice"], "bm_george")
+
+    def test_expiration(self):
+        with patch.object(hud.time, "monotonic", return_value=30000), patch.object(hud, "opened_at", 29900):
+            with patch.object(hud, "last_input", 28199):
+                self.assertLess(hud.remaining(), 0)
+            with patch.object(hud, "last_input", 30000), patch.object(hud, "opened_at", 0):
+                self.assertLess(hud.remaining(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

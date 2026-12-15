@@ -4,6 +4,23 @@ A Windows desktop assistant with a browser dashboard, local speech recognition a
 
 **Status** \u00b7 Experimental Windows release. Run as a standard user on a trusted personal computer. This project publishes the custom console built alongside [OpenJarvis](https://github.com/open-jarvis/OpenJarvis). It runs in its own Python environment.
 
+## Phase 22 | Voice and privacy
+
+Existing users should stop the launcher, update the source and rerun the requirements installation below.
+
+- **Voice settings → Hindi voice** offers Omega, Psi, Alpha and Beta. Preview the Hindi example before saving. Devanagari triggers the Hindi speaker. Romanized Hindi may still use the English voice.
+- **Block mic** stops microphone streams and discards the current recording. Typing remains available. After unblocking, enable hands-free mode again when ready. Requests already sent cannot be recalled.
+- **Data activity** counts local and external operations including failed attempts. Other browser and network activity can fall outside these counters.
+- Sessions expire after 30 minutes without interaction or eight hours total. Wake scans and routine polling do not renew the session. Restart the launcher to reconnect.
+
+### Optional Windows privacy setup
+
+After installing dependencies, close Jarvis and use these tools as a standard Windows user.
+
+1. Run **Protect-Jarvis-Key.cmd** to enter a hidden key or copy GEMINI_API_KEY into Windows DPAPI storage. The protected copy takes precedence. Existing environment entries remain until removed separately. Other programs running as your Windows user may also access it.
+2. For HTTPS, run **Enable-Jarvis-HTTPS.cmd**. Review the fingerprint before typing TRUST and approving Windows prompts. This changes your current Windows user trust store for a self-signed, non-CA server certificate for 127.0.0.1. Trust applies across ports. Restart and verify HTTPS in Data activity. Do not bypass browser warnings. Your browser may require fresh permissions.
+3. The certificate lasts 89 days from creation. Stop Jarvis and run **Remove-Jarvis-HTTPS.cmd** to remove trust and return to loopback HTTP. Run setup again to renew.
+
 ## Start with text
 
 Use 64-bit Python 3.13 on Windows, a recent Chrome or Edge browser, and PowerShell in the extracted project folder.

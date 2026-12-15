@@ -24,7 +24,30 @@ from aiohttp import ClientError
 def setting(name):
     return os.getenv(name,"").strip()
 
-GEMINI_KEY=setting("GEMINI_API_KEY")
+_spec=importlib.util.spec_from_file_location("jarvis_privacy",Path(__file__).with_name("JarvisPrivacy.py"))
+privacy=importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(privacy)
+try:
+    protected_key=privacy.read()
+except Exception:
+    protected_key=""
+    print("Protected Gemini key unavailable. Run Protect-Jarvis-Key.cmd.")
+GEMINI_KEY=protected_key or setting("GEMINI_API_KEY")
+activity_counts=dict(voice=0,listen=0,wake=0,gemini=0,google=0,web=0,shortcut=0)
+activity_lock=threading.Lock()
+def count_activity(kind):
+    with activity_lock:
+        activity_counts[kind]+=1
+def usage():
+    with activity_lock:
+        return dict(activity_counts)
+IDLE_SECONDS=1800
+MAX_SESSION=8*3600
+opened_at=last_input=time.monotonic()
+def remaining():
+    now=time.monotonic()
+    return min(last_input+IDLE_SECONDS-now,opened_at+MAX_SESSION-now)
+
 GEMINI_URL="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 CATALOG="https://generativelanguage.googleapis.com/v1beta/models"
 preferred=setting("GEMINI_MODEL").removeprefix("models/")
@@ -37,7 +60,7 @@ def fail(code,detail=None):
     msg=detail or {
         0:"Gemini could not connect. Check your internet connection, DNS and firewall, then retry.",
         400:"Gemini rejected this request. Check the selected model and its tool support.",
-        401:"Gemini rejected the key. Set a valid GEMINI_API_KEY and restart.",
+        401:"Gemini rejected the key. Save a valid Gemini key with Protect-Jarvis-Key.cmd and restart.",
         402:"Gemini reports a billing or credit restriction. Check the project in Google AI Studio.",
         403:"Gemini access denied. Check API key restrictions and project permissions in Google AI Studio.",
         404:"No compatible Gemini Flash model was found. Check the models enabled for this key.",
@@ -53,6 +76,7 @@ def fail(code,detail=None):
 async def discover(session):
     names=[]
     try:
+        count_activity("gemini")
         async with session.get(CATALOG,params={"pageSize":1000},headers={"x-goog-api-key":GEMINI_KEY},
                                timeout=ClientTimeout(total=6),allow_redirects=False) as r:
             if r.status==200:
@@ -91,7 +115,7 @@ async def gemini_call(session,msgs,tool_schemas,emit=None):
     global gemini_model,retry_after
     if retry_after>time.monotonic():
         return fail(429,f"Gemini is rate limited. Try again in {int(retry_after-time.monotonic())+1} seconds. Local shortcuts still work.")
-    if not GEMINI_KEY: return fail(401,"Gemini key missing. Set GEMINI_API_KEY, then restart Jarvis.")
+    if not GEMINI_KEY: return fail(401,"Gemini key missing. Run Protect-Jarvis-Key.cmd, then restart Jarvis.")
     if not GEMINI_MODELS: await discover(session)
     order=list(dict.fromkeys(([gemini_model] if gemini_model else [])+GEMINI_MODELS))
     deadline=time.monotonic()+40
@@ -103,6 +127,7 @@ async def gemini_call(session,msgs,tool_schemas,emit=None):
         if tool_schemas: body["tools"]=tool_schemas
         elif emit: body["stream"]=True
         try:
+            count_activity("gemini")
             async with session.post(GEMINI_URL,json=body,headers={"Authorization":"Bearer "+GEMINI_KEY},
                     allow_redirects=False,timeout=ClientTimeout(total=max(1,min(22,deadline-time.monotonic())),sock_connect=7)) as r:
                 last=r.status
@@ -204,6 +229,7 @@ def load_tools():
         spec=importlib.util.spec_from_file_location("jarvis_tools",Path(__file__).with_name("JarvisTools.py"))
         mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
         tools=mod
+        tools.jarvis_key=GEMINI_KEY
     except Exception as e:
         tools=None;print("PC tools unavailable:",type(e).__name__,str(e)[:160],flush=True)
 
@@ -257,6 +283,8 @@ def clean_args(spec,args):
 
 def run_spec(spec,args):
     try:
+        if spec.get("source")=="google": count_activity("google")
+        elif spec.get("group")=="web": count_activity("web")
         out=spec["run"](args)
         return out if isinstance(out,dict) else {"result":out}
     except Exception as e:
@@ -281,8 +309,10 @@ def load_voice():
     global voice
 
     import onnxruntime as ort
+    ort.disable_telemetry_events()
     from kokoro_onnx import Kokoro
     opts=ort.SessionOptions()
+    opts.enable_profiling=False
     opts.enable_cpu_mem_arena=False
     opts.intra_op_num_threads=3
     opts.inter_op_num_threads=1
@@ -305,9 +335,15 @@ def phonemes(text):
         elif out: out[-1]+=phrase
     return " ".join(out)
 
-def make_audio(text,name,speed=1.0):
+HINDI_VOICES=("hm_omega","hm_psi","hf_alpha","hf_beta")
+def make_audio(text,name,speed=1.0,hindi_voice="hm_omega"):
     import numpy as np
-    if name=="jarvis":
+    if re.search(r"[\u0904-\u0939\u0958-\u0961]",text):
+        style=hindi_voice if hindi_voice in HINDI_VOICES else "hm_omega"
+        text=re.sub(r"(?i)\bjarvis\b","\u091c\u093e\u0930\u094d\u0935\u093f\u0938",text)
+        text=re.sub(r"(?i)\bmeeting\b","\u092e\u0940\u091f\u093f\u0902\u0917",text)
+        text=re.sub(r"(?i)\bplease\b","\u092a\u094d\u0932\u0940\u091c\u093c",text)
+    elif name=="jarvis":
         style=voice.get_voice_style("bm_george")*.55+voice.get_voice_style("hm_omega")*.45
     else:
         style="bm_"+name
@@ -364,7 +400,7 @@ async def warm(name,fn):
 
 async def prepare():
     if not GEMINI_KEY:
-        fail(401,"Gemini key missing. Set GEMINI_API_KEY and restart Jarvis.")
+        fail(401,"Gemini key missing. Run Protect-Jarvis-Key.cmd and restart Jarvis.")
         return
     print("Brain: Gemini only. Local speech enabled.",flush=True)
     if "--check" in sys.argv:
@@ -374,14 +410,24 @@ async def prepare():
 
 @web.middleware
 async def secure(req,handler):
-    global last_seen
-    if req.host!=req.app["host"] or req.headers.get("Origin","http://"+req.host)!="http://"+req.host:
+    global last_seen,last_input
+    if req.host!=req.app["host"] or req.headers.get("Origin",req.scheme+"://"+req.host)!=req.scheme+"://"+req.host:
         raise web.HTTPForbidden()
     key=req.headers.get("X-Jarvis","")
     if req.path!="/" and (not key.isascii() or not secrets.compare_digest(key,TOKEN)):
         raise web.HTTPForbidden()
-    if req.path!="/": last_seen=time.monotonic()
-    return await handler(req)
+    if req.path!="/":
+        if remaining()<=0: raise web.HTTPForbidden()
+        last_seen=time.monotonic()
+        if req.path in ("/chat","/listen","/action","/screen-help") or req.headers.get("X-Interaction")=="1":
+            last_input=last_seen
+        if req.path in ("/listen","/speech","/wake"):
+            count_activity("voice" if req.path=="/speech" else req.path[1:])
+    response=await handler(req)
+    if not response.prepared:
+        response.headers["Cache-Control"]="no-store"
+        response.headers["Permissions-Policy"]="microphone=(self), camera=(), geolocation=()"
+    return response
 
 async def page(req):
     return web.Response(text=HTML.replace("@GREETING@",greeting()),content_type="text/html", headers={"Cache-Control":"no-store",
@@ -438,7 +484,8 @@ async def status(req):
         if PENDING[cid]["expires"]<=now:
             PENDING.pop(cid,None)
     metrics=sample_status()
-    return web.json_response(dict(state,**metrics,phoneWaiting=bool(phone_bridge.request or phone_bridge.match)),
+    return web.json_response(dict(state,**metrics,activity=usage(),expiresIn=max(0,int(remaining())),
+        keySource="Windows protected" if protected_key else "Environment" if GEMINI_KEY else "Missing",phoneWaiting=bool(phone_bridge.request or phone_bridge.match)),
                              headers={"Cache-Control":"no-store"})
 
 loaded_at={"ear":0.,"voice":0.}
@@ -539,7 +586,7 @@ async def speech(req):
         speed = float(body.get("speed",1.0))
         if not 0.85 <= speed <= 1.25 or not 0 < len(body["text"]) <= 460:
             raise web.HTTPBadRequest()
-        wav=await infer("voice",make_audio,body["text"],body["voice"],speed)
+        wav=await infer("voice",make_audio,body["text"],body["voice"],speed,body.get("hindiVoice","hm_omega"))
         return web.Response(body=wav,content_type="audio/wav",headers={"Cache-Control":"no-store"})
     except (TypeError,ValueError,KeyError): raise web.HTTPBadRequest()
     except web.HTTPException: raise
@@ -580,7 +627,7 @@ def language_rule(text, mode, history=()):
         return ("Reply in conversational Hinglish. Write Hindi words in Devanagari and English words "
                 "in Latin script for natural bilingual speech. Keep names and technical terms intact.")
     if choice == "hi":
-        return "Respond in natural Hindi in Devanagari. Keep technical terms in English where useful."
+        return "Reply in everyday spoken Indian Hindi using Devanagari. Use warm, short, idiomatic sentences with आप. Avoid literal English translations and formal textbook phrases. Write common loanwords in Devanagari, such as मीटिंग. Preserve exact URLs, code and names."
     return "Respond in English."
 
 
@@ -615,6 +662,7 @@ def system_prompt(rule,linked,prefetched):
 
 async def run_google(name,args=None):
     loop=asyncio.get_running_loop()
+    count_activity("google")
     return await loop.run_in_executor(pool["google"],google.run_tool,name,args or {})
 
 from contextlib import asynccontextmanager
@@ -1520,6 +1568,7 @@ async def chat(req):
     try:
         reply = await asyncio.to_thread(quick_answer,last,data.get("language","auto"))
         if reply is not None:
+            count_activity("shortcut")
             await emit({"quick":True,"text":reply})
             await emit({"done":True})
             return out
@@ -1951,12 +2000,13 @@ async def main():
                     web.post("/warm",start_voice),web.post("/speech",speech),web.post("/chat",chat),web.post("/action",action),web.post("/exit",end)])
     runner=web.AppRunner(app,access_log=None,handler_cancellation=True,shutdown_timeout=2)
     await runner.setup()
-    await web.SockSite(runner,sock).start()
-    url="http://"+app["host"]+"/#"+TOKEN
+    tls=privacy.context()
+    await web.SockSite(runner,sock,ssl_context=tls).start()
+    print("Local HTTPS active." if tls else "Loopback HTTP. Run Enable-Jarvis-HTTPS.cmd for HTTPS.")
+    url=("https://" if tls else "http://")+app["host"]+"/#"+TOKEN
     print("JARVIS running on this PC. Keep this window open. Ctrl+C to close.",flush=True)
     if "--check" in sys.argv:
-        print(url,flush=True)
-
+        print("Dashboard check mode. Link suppressed.",flush=True)
 
     else:
         if "--quiet" not in sys.argv: greeting_task = asyncio.create_task(welcome())
@@ -1976,7 +2026,7 @@ async def main():
     cloud=ClientSession(timeout=ClientTimeout(total=45,sock_connect=6),cookie_jar=__import__("aiohttp").DummyCookieJar())
     jobs=[asyncio.create_task(f) for f in (retire_models(),prepare())]
     try:
-        while not stop.is_set() and time.monotonic()-last_seen<300:
+        while not stop.is_set() and time.monotonic()-last_seen<300 and remaining()>0:
             await asyncio.sleep(.5)
     finally:
         for job in jobs: job.cancel()
@@ -2232,10 +2282,28 @@ body.compact{background:#040b14}
 #flowEditor .row{margin-top:14px}
 #flowStatus{color:var(--gold);margin-top:12px}
 #assist #reviewFiles,#assist #createFlow{color:#041425;background:var(--ice)}
+#privacyBar{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:6px 0;font:12px var(--mono);color:var(--quiet)}
+#privacyBar button,#activityClose{border:1px solid var(--line);border-radius:16px;padding:5px 11px;color:var(--ice)}
+#privacyBar [aria-pressed=true]{color:var(--gold);border-color:currentColor}
+#micLive[data-live=yes]{color:#ffb15d}
+#activityPanel{width:min(460px,94vw);padding:22px;color:#ecf8ff;background:#071521;border:1px solid #204259;border-radius:16px}
+#activityPanel article{padding:12px;background:#0b2032;border-radius:8px;margin:10px 0;line-height:1.65}
+#activityPanel small{color:#aac4d6}
+@media(max-width:540px){#privacyBar{font-size:11px;gap:5px}#privacyBar button{padding:5px 7px}}
 </style>
 <div id="app">
 <header><div class="brand"><svg viewBox="0 0 48 48"><path d="M5 12L24 2l19 10v23L24 46 5 35z M11 15h26L24 37z M17 19h14l-7 12z"/><path d="M5 12l6 3m26 0 6-3M24 37v9"/></svg>J.A.R.V.I.S.</div>
 <div class="group"><span class="status" id="online"><i class="dot"></i><span id="badge">Connecting</span></span><i class="line"></i><button id="assistOpen" title="Screen help, reminders, workflows and downloads" aria-label="Desktop assistance"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4M9 10h6m-3-3v6"/></svg><span>Assist</span></button><button id="briefOpen" aria-label="Briefings" title="Briefings"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 14h4m-4 3h8"/></svg><span>Briefings</span></button><button id="memOpen">Memory</button><button id="history" aria-label="Open transcript"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></svg><span class="hideMobile">Transcript</span></button><button id="compact" aria-pressed="false" aria-label="Compact view" title="Compact view"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 11h7v6h-7z"/></svg><span id="compactLabel" class="hideSmall">Compact</span></button><button id="full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button><button id="power" aria-label="Shut down Jarvis" title="Shut down Jarvis"><svg viewBox="0 0 24 24"><path d="M12 2v10M7 5a9 9 0 1 0 10 0"/></svg></button></div></header>
+<div id="privacyBar"><span id="micLive" role="status">Mic off</span>
+<button type="button" id="privacyMic" aria-pressed="false">Block mic</button>
+<button type="button" id="activityOpen">Data activity</button><span id="sessionLeft"></span></div>
+<dialog id="activityPanel" aria-label="Session activity">
+<div class="row"><strong>Session activity</strong><button id="activityClose">Close</button></div>
+<p id="transport"></p>
+<article><b>On this PC</b><div id="localUsage"></div></article>
+<article><b>External services</b><div id="remoteUsage"></div></article>
+<p id="keyStatus"></p><small>Counts include attempts, retries and failed calls. Web tools may open a browser or contact multiple sites. These counters cover Jarvis operations, not all network traffic. Gemini can receive your request, context and tool results. Blocking the microphone still allows typed requests.</small>
+</dialog>
 <div id="phonePending" hidden style="text-align:center;color:var(--gold);padding:6px" role="status">Phone request waiting. Open Assist &gt; Phone to review.</div>
 <div id="noticeBar"  hidden role="status"><span id="noticeText"></span><button id="noticeOpen">Review</button><button id="noticeDismiss">Dismiss</button></div>
 <div id="alertBar" hidden role="alert"><strong id="alertText"></strong><button id="alertReview">Review</button></div>
@@ -2252,6 +2320,8 @@ body.compact{background:#040b14}
 </div><dialog id="voicePanel" aria-labelledby="voiceHeading">
  <form id="voiceForm">
   <div class="row"><strong id="voiceHeading">Voice settings</strong><button type="button" id="voiceClose">Close</button></div>
+  <label for="hindiVoice">Hindi voice · हिन्दी</label>
+  <select id="hindiVoice"><option value="hm_omega">Omega · Male</option><option value="hm_psi">Psi · Male</option><option value="hf_alpha">Alpha · Female</option><option value="hf_beta">Beta · Female</option></select>
   <label for="voiceRate">Speaking speed <output id="rateReadout"></output></label>
   <input id="voiceRate" type="range" min="0.85" max="1.25" step="0.05" value="1">
   <label for="delivery">Speech pacing</label>
@@ -2270,7 +2340,7 @@ body.compact{background:#040b14}
   <p>Enter one name and its spoken form per line. These edits apply to speech only.</p>
   <textarea id="pronunciations" rows="3" maxlength="900" placeholder="Studio = Studio"></textarea>
   <label for="testPhrase">Preview text</label>
-  <div class="row"><button type="button" id="sampleEnglish">English example</button><button type="button" id="sampleHindi">Hinglish example</button></div>
+  <div class="row"><button type="button" id="sampleEnglish">English example</button><button type="button" id="sampleHindi">Hindi example</button></div>
   <input id="testPhrase" maxlength="170" value="@GREETING@ Jarvis online.">
   <p id="voiceNote" role="status"></p>
   <div class="row"><button id="voiceTest" type="button">Preview</button><button id="voiceSave">Save settings</button></div>
@@ -2557,10 +2627,58 @@ function draw(now,once=false){
  }
 }requestAnimationFrame(draw);setTimeout(()=>draw(performance.now(),true),220);
 
+let micBlocked=false,hindiChoice='hm_omega',interacted=false,deadline=0;
+try{
+ micBlocked=localStorage.getItem('jarvis.micBlocked')==='yes';
+ const v=localStorage.getItem('jarvis.hindiVoice');
+ if(['hm_omega','hm_psi','hf_alpha','hf_beta'].includes(v))hindiChoice=v
+}catch{}
+for(const k of ['pointerdown','keydown','input'])document.addEventListener(k,e=>{if(e.isTrusted)interacted=true},true);
+function micIndicator(){
+ const live=[micStream,hands?.stream].some(stream=>stream?.getAudioTracks().some(t=>t.readyState==='live'));
+ const el=$('micLive');
+ el.dataset.live=live?'yes':'no';
+ const msg=live?(micStream?'Mic recording':hands?.phase==='paused'?'Mic open · paused':'Mic on · wake word'):micBlocked?'Mic blocked':'Mic off';
+ if(el.textContent!==msg)el.textContent=msg;
+ $('privacyMic').textContent=micBlocked?'Unblock mic':'Block mic';
+ $('privacyMic').setAttribute('aria-pressed',String(micBlocked));
+ $('privacyMic').disabled=closed
+}
+function setMicBlock(on){
+ micBlocked=on;wakeStartup=false;
+ try{localStorage.setItem('jarvis.micBlocked',on?'yes':'no');if(on)localStorage.setItem('jarvis.wake','off')}catch{}
+ if(on){
+  disableHands();
+  if(['starting','recording','transcribing'].includes(mode))reset();
+  stopTracks()
+ }
+ $('handsHint').textContent=on?'Microphone blocked. Typing still works.':'Select hands-free or start listening.';
+ buttons();micIndicator()
+}
+window.addEventListener('storage',e=>{if(e.key==='jarvis.micBlocked'&&e.newValue==='yes'&&!micBlocked)setMicBlock(true)});
+$('privacyMic').onclick=()=>setMicBlock(!micBlocked);
+$('activityOpen').onclick=()=>{$('activityPanel').showModal();gateMode()};
+$('activityClose').onclick=()=>$('activityPanel').close();
+$('activityPanel').onclose=()=>gateMode();
+function renderUsage(s){
+ const a=s.activity;if(!a)return;
+ $('transport').textContent=location.protocol==='https:'?'HTTPS · local connection':'HTTP · local loopback';
+ $('localUsage').textContent='Wake checks '+a.wake+' · Transcriptions '+a.listen+' · Speech '+a.voice+' · Shortcut answers '+a.shortcut;
+ $('remoteUsage').textContent='Gemini requests '+a.gemini+' · Google tool calls '+a.google+' · Web tools '+a.web;
+ $('keyStatus').textContent='Gemini key · '+s.keySource;
+ deadline=Date.now()+s.expiresIn*1000;
+ $('sessionLeft').textContent='Idle limit · '+Math.ceil(s.expiresIn/60)+' min left'
+}
+function endIdleSession(){
+ closed=true;deadline=0;disableHands();stopTracks();clearFrame();reset();sessionStorage.removeItem('session');
+ location.replace('about:blank')
+}
 async function api(path,body,signal){
  const opt={headers:{'X-Jarvis':token||''},signal,cache:'no-store'};
+ if(interacted&&path==='state'){opt.headers['X-Interaction']='1';interacted=false}
  if(body!==undefined){opt.method='POST';opt.body=body instanceof Blob?body:JSON.stringify(body);if(!(body instanceof Blob))opt.headers['Content-Type']='application/json'}
  const r=await fetch('/'+path,opt);if(!r.ok){
+  if(r.status===403&&deadline&&Date.now()>=deadline-1500&&!closed)endIdleSession();
   const e=Error('Local service unavailable. Restart the Jarvis launcher.');
   e.status=r.status;throw e
  }
@@ -2578,9 +2696,9 @@ function buttons(){
  $('configureVoice').disabled=closed||mode!=='idle';
  $('assistOpen').disabled=closed||mode!=='idle';
  $('briefOpen').disabled=closed||mode!=='idle';
- $('hands').disabled=closed||(!hands&&(!online||mode!=='idle'));
+ $('hands').disabled=micBlocked||closed||(!hands&&(!online||mode!=='idle'));
  gateMode();
- $('talk').disabled=closed||(mode==='idle'&&!online);$('send').disabled=closed||!online||mode!=='idle';$('lang').disabled=$('voice').disabled=mode!=='idle'||closed;$('sample').disabled=mode!=='idle'||selected==='mute'||closed;
+ $('talk').disabled=(micBlocked&&mode==='idle')||closed||(mode==='idle'&&!online);$('send').disabled=closed||!online||mode!=='idle';$('lang').disabled=$('voice').disabled=mode!=='idle'||closed;$('sample').disabled=mode!=='idle'||selected==='mute'||closed;
  $('clear').disabled=mode!=='idle';$('cok').disabled=$('cno').disabled=mode!=='idle'||closed;$('input').disabled=closed;
 }
 let pollTimer,pollBusy=false,misses=0;
@@ -2602,6 +2720,7 @@ async function poll(){
  try{
  let s=await (await api('state',undefined,AbortSignal.timeout(4500))).json();
  if(closed)return;
+ renderUsage(s);
  checking=s.chat==='Checking'||s.ear==='Loading'||s.voice==='Loading';
  if(misses&&mode==='idle'&&$('message').textContent==='Reconnecting to the local launcher.')$('message').textContent='Reconnected. Ready for your next request.';
  misses=0;
@@ -2720,7 +2839,7 @@ const micOptions={audio:{echoCancellation:true,noiseSuppression:true,channelCoun
 let hands=null,gateModule,autoTurn=false,lastVoice=0,voiceFrames=0;
 let wakeStartup=true;
 function startHandsOnce(){
- if(!wakeStartup||closed||!online||!earReady||mode!=='idle'||hands)return;
+ if(micBlocked||!wakeStartup||closed||!online||!earReady||mode!=='idle'||hands)return;
  wakeStartup=false;
  try{if(localStorage.getItem('jarvis.wake')==='off')return}catch{}
  toggleHands()
@@ -2728,7 +2847,7 @@ function startHandsOnce(){
 function gateMode(){
  if(!hands?.node)return;
  if(!online||closed){disableHands('Hands-free stopped.');return}
- const blocked=$('voicePanel').open||$('assist').open||$('brief').open||$('memPanel').open||$('auditDialog').open||confirms.length;
+ const blocked=$('activityPanel').open||$('voicePanel').open||$('assist').open||$('brief').open||$('memPanel').open||$('auditDialog').open||confirms.length;
  const next=blocked?'paused':mode==='recording'&&autoTurn?'command':
    mode==='idle'||mode==='speaking'?'wake':'paused';
  if(hands.phase!==next){
@@ -2783,6 +2902,7 @@ async function gateEvent(session,data){
  }finally{session.request=null}
 }
 async function toggleHands(){
+ if(micBlocked)return;
  if(hands){disableHands();return}
  if(closed||!online||mode!=='idle')return;
  wake();
@@ -2797,8 +2917,9 @@ async function toggleHands(){
   }
   await gateModule;
   if(hands!==session)return;
+  if(session!==hands||micBlocked||closed)return;
   const stream=await navigator.mediaDevices.getUserMedia(micOptions);
-  if(session!==hands){stream.getTracks().forEach(t=>t.stop());return}
+  if(session!==hands||micBlocked||closed){stream.getTracks().forEach(t=>t.stop());return}
   session.stream=stream;
   if(audioCtx.state==='suspended'){
    await Promise.race([audioCtx.resume(),new Promise(resolve=>setTimeout(resolve,1200))]);
@@ -2859,20 +2980,21 @@ $('input').addEventListener('focus',endFollow);
 $('input').addEventListener('input',endFollow);
 $('history').addEventListener('click',endFollow);
 async function record(automatic=false,seconds=0,answer=''){
+ if(micBlocked||closed)return;
  following=!!seconds;
  const source=automatic?hands:null;
  autoTurn=automatic;lastVoice=0;voiceFrames=0;
  const id=++serial;discard=false;progress=0;$('duration').textContent='00:00';wake();show('starting','Allow microphone access in this window.');
  try{
  const stream=hands?.stream?hands.stream.clone():await navigator.mediaDevices.getUserMedia(micOptions);
- if(id!==serial){stream.getTracks().forEach(t=>t.stop());return}
+ if(id!==serial||micBlocked||closed){stream.getTracks().forEach(t=>t.stop());return}
  micStream=stream;
  if(audioCtx){analyser=audioCtx.createAnalyser();analyser.fftSize=1024;audioCtx.createMediaStreamSource(stream).connect(analyser)}
  const chunks=[];const m=rec=new MediaRecorder(stream,{audioBitsPerSecond:64000});
  m.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
  m.onerror=()=>{if(id===serial){reset();show('idle','Audio capture failed. Check your microphone.',true)}};
  m.onstop=async()=>{
- if(id!==serial||discard)return;
+ if(id!==serial||discard||micBlocked||closed)return;
  stopTracks();
  if(seconds&&(document.hidden||voiceFrames<4)){show('idle',answer);return}
  const sentAt=performance.now();
@@ -3057,6 +3179,7 @@ $('configureVoice').onclick=()=>{
  $('tone').value=preferences.tone;$('address').value=preferences.address;
  $('pronunciations').value=preferences.guide;
  $('voiceNote').textContent='';
+ $('hindiVoice').value=hindiChoice;
  voicePanel.showModal()
 };
 $('voiceClose').onclick=()=>voicePanel.close();
@@ -3065,12 +3188,13 @@ $('voiceForm').onsubmit=e=>{
  e.preventDefault();
  try{
   preferences=voiceDraft();
+  hindiChoice=$('hindiVoice').value;try{localStorage.setItem('jarvis.hindiVoice',hindiChoice)}catch{}
   if(saveSpeechPreferences())voicePanel.close();
   else $('voiceNote').textContent='Applied for this session. Browser storage is unavailable.'
  }catch(e){$('voiceNote').textContent=e.message}
 };
 $('sampleEnglish').onclick=()=>{$('testPhrase').value='Good morning. Your Studio review is at 09:05. The quote is INR 1,25,000.'};
-$('sampleHindi').onclick=()=>{$('testPhrase').value='\u0906\u091c Studio \u0915\u0940 meeting 15:30 \u092a\u0930 \u0939\u0948\u0964 Budget \u20b950,000 \u0939\u0948\u0964'};
+$('sampleHindi').onclick=()=>{$('testPhrase').value='आपकी अगली मीटिंग दोपहर साढ़े तीन बजे है। क्या मैं आपको दस मिनट पहले याद दिला दूँ?'};
 let voicePreviewing=false;
 $('voiceTest').onclick=async()=>{
  if(voicePreviewing){reset();return}
@@ -3111,7 +3235,7 @@ async function prepareAudio(text,id,prefs=preferences){
  const hindi=/[ऀ-ॿ]/.test(text);
  const local=selected==='system'&&!hindi;let sound;
  if(!local){
- try{let r=await api('speech',{text:spokenText(text,prefs),speed:voiceRateFor(text,prefs),voice:selected==='system'?'jarvis':selected},ctrl.signal);sound=await audioCtx.decodeAudioData(await r.arrayBuffer())}catch(e){if(id!==serial)return}
+ try{let r=await api('speech',{text:spokenText(text,prefs),speed:voiceRateFor(text,prefs),hindiVoice:voicePanel.open?$('hindiVoice').value:hindiChoice,voice:selected==='system'?'jarvis':selected},ctrl.signal);sound=await audioCtx.decodeAudioData(await r.arrayBuffer())}catch(e){if(id!==serial)return}
  }
  return sound
 }
@@ -4224,9 +4348,11 @@ $('lang').onchange=()=>{preferences.language=$('lang').value;saveSpeechPreferenc
 $('sample').onclick=async()=>{wake();const demo='@GREETING@ Jarvis online. How may I assist you, sir?';const id=++serial;ctrl=new AbortController();show('responding',demo);try{await play($('message').textContent,id)}finally{if(id===serial)show('idle')}};
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{});
 $('power').onclick=async()=>{if(!confirm('Close this Jarvis session and clear its transcript?'))return;closed=true;hideNotice();noticeRequest?.abort();clearTimeout(reminderTimer);$('alertBar').hidden=true;disableHands();reset();turns=[];$('log').replaceChildren();$('input').value='';show('off','Session closed. You can close this window.');$('badge').textContent='Offline';try{await api('exit',{})}catch{}};
-document.addEventListener('keydown',e=>{if($('voicePanel').open||$('assist').open||$('brief').open||$('auditDialog').open||$('memPanel').open)return;if(e.repeat||closed)return;if(e.key==='Escape'){if(!$('drawer').hidden)$('close').click();else if(mode!=='idle')reset();return}if(e.code==='Space'&&$('drawer').hidden&&!e.target.closest('input,select,button')){e.preventDefault();$('talk').click()}});
+document.addEventListener('keydown',e=>{if($('voicePanel').open||$('assist').open||$('brief').open||$('auditDialog').open||$('memPanel').open)return;if(e.repeat||closed||$('activityPanel').open)return;if(e.key==='Escape'){if(!$('drawer').hidden)$('close').click();else if(mode!=='idle')reset();return}if(e.code==='Space'&&$('drawer').hidden&&!e.target.closest('input,select,button')){e.preventDefault();$('talk').click()}});
 window.addEventListener('pagehide',()=>{clearFrame();clearTimeout(reminderTimer);disableHands();reset()});
 window.addEventListener('pageshow',()=>{if(reminderItems.length)renderReminders()});
+micIndicator();
+setInterval(()=>{micIndicator();if(!closed&&deadline&&Date.now()>deadline+1200)endIdleSession()},500);
 if(location.protocol!=='file:'){buttons();poll()}
 </script></html>
 '''

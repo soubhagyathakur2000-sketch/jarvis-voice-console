@@ -241,7 +241,7 @@ GEMINI_MODELS = [m for m in dict.fromkeys([os.environ.get("GEMINI_SEARCH_MODEL",
 
 def _gemini_search(q: str) -> dict | None:
     """Answer with Gemini grounded on live Google Search results (needs GEMINI_API_KEY)."""
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    key = globals().get("jarvis_key") or os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         return None
     import httpx

@@ -5,3 +5,5 @@ numpy>=1.26
 onnxruntime>=1.19
 kokoro-onnx==0.6.1
 faster-whisper>=1.1,<2
+
+cryptography>=42
