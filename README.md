@@ -1,27 +1,50 @@
-# Jarvis Voice Console
+# Jarvis Voice Console · Phase 63
 
-A Windows desktop assistant with a browser dashboard, local speech recognition and synthesis, and Gemini for conversation. Speak English, Hindi or Hinglish, type a question, or use the local shortcuts for time, date and simple arithmetic.
+Windows assistant for English, Hindi and Hinglish. Run a local check, use the model picker, or start Groq Auto with a temporary key. The public build uses a generic greeting and a separate JarvisVoiceConsole data folder. The package contains source code and tests. Bring your own API access and optional voice models.
 
-**Status** \u00b7 Experimental Windows release. Run as a standard user on a trusted personal computer. This project publishes the custom console built alongside [OpenJarvis](https://github.com/open-jarvis/OpenJarvis). It runs in its own Python environment.
+[Download the Windows source ZIP](https://github.com/soubhagyathakur2000-sketch/jarvis-voice-console/archive/refs/heads/main.zip) · [Release notes](CHANGELOG.md) · [Windows checks](https://github.com/soubhagyathakur2000-sketch/jarvis-voice-console/actions)
 
-## Client priorities and scheduling (Phases 43 and 44)
+## First run on Windows
 
-This update brings two features from the desktop build to the public console.
+1. Install 64-bit Python 3.13 with the Windows launcher or add Python to PATH. Use a standard Windows account and a recent Chrome or Edge browser.
+2. Extract the entire ZIP to a new writable folder. Keep the files together. Stop any older Jarvis session with Ctrl+C before launching this one.
+3. Open Setup-Jarvis.cmd. It creates a .venv in this folder, installs requirements with pip, checks dependencies and runs four offline benchmarks. Installation requires internet and may take several minutes. If a package fails, check the first error before retrying.
+4. For a first Groq session, open Start-Groq.cmd and enter your own key at the hidden prompt. Get a key from [Groq Console](https://console.groq.com/keys). This launcher runs Groq Auto directly and does not save the supplied key. Close the launcher with Ctrl+C when finished.
+5. For the menu, open Start-Jarvis.cmd. B runs local checks without a key. Q exits. Enter chooses Groq Auto if GROQ_API_KEY is configured. T1 uses API quota. Option 5 uses a configured Gemini key. Option 8 needs an existing Ollama server and the model listed in the menu. Plans, availability and charges depend on your account.
+6. Try typing **12 x 3** in the dashboard. The local answer should be 36. The console may show voice unavailable until you install the optional models.
 
-- Type or say **Sales priorities**, **Who should I contact first?** or **आज सबसे पहले किसे कॉल करूँ?** to see up to three follow-ups. Clear client filters to see the shortlist.
-- Jarvis ranks due reminders first, then reminders later today, then unscheduled proposals, contacted leads and new leads. It skips completed and lost records. Internal next steps appear on screen and stay out of the spoken shortlist.
-- Choose **Schedule** to select a local time, use a preset or clear a reminder. Jarvis warns about other client reminders less than 15 minutes away. Only **Save record** makes the change. Keep the console open for reminders. No messages are sent to clients.
+On another computer, copy only this clean ZIP. Create a new environment there. Do not copy a previous .venv, API keys, Google tokens, certificates or memory databases. This release does not migrate private OpenJarvis data. The public data folder is under your Windows profile in AppData/Local/JarvisVoiceConsole. Back it up privately before replacing an earlier public build.
 
-Existing users can stop Jarvis, update the source and restart. These two features require no extra dependencies. Run the offline checks with python -m unittest discover and, with Node.js installed, node slots.cjs and node queue.cjs.
+## Check without a cloud key
 
-## Phase 22 | Voice and privacy
+After setup, open PowerShell in this folder and run the following commands.
 
-Existing users should stop the launcher, update the source and rerun the requirements installation below.
+~~~powershell
+.\.venv\Scripts\python.exe -I -B JarvisHUD.py --offline-check
+.\.venv\Scripts\python.exe -B -m unittest discover -v
+~~~
 
-- **Voice settings → Hindi voice** offers Omega, Psi, Alpha and Beta. Preview the Hindi example before saving. Devanagari triggers the Hindi speaker. Romanized Hindi may still use the English voice.
-- **Block mic** stops microphone streams and discards the current recording. Typing remains available. After unblocking, enable hands-free mode again when ready. Requests already sent cannot be recalled.
-- **Data activity** counts local and external operations including failed attempts. Other browser and network activity can fall outside these counters.
-- Sessions expire after 30 minutes without interaction or eight hours total. Wake scans and routine polling do not renew the session. Restart the launcher to reconnect.
+The optional dashboard tests use Node.js. Run node queue.cjs and node slots.cjs. One automated test simulates a missing Gemini key. The expected 401 message is harmless when the final result says OK.
+
+## Installation test
+
+Run **Check-Installation.cmd** in an extracted source folder for an unattended setup and test run. This uses the project environment, contacts the Python package index and needs no account credentials. It checks dependencies, exercises the launcher and runs Python tests. With Node.js available it also runs the two dashboard tests. It does not activate the microphone, send model prompts or change certificate trust.
+
+## What changed
+
+- Groq Auto can switch between 120B and 20B. Short questions use recent response times. The dashboard shows timing samples under Data activity.
+- Choose Review all before trying PC commands. Standard permits some immediate actions. Pause stops new PC actions, Google writes and workflow runs. Running actions, reads, plans and reminders are separate. The mode resets to Standard after a server restart.
+- Try **Open Notepad, set volume to 30 percent, then open Calculator**. Review or cancel the draft before running. Close steps can affect multiple windows.
+- Use **New topic** to leave previous chat out of new replies. Shared preferences still apply. Use **Interrupt & speak** to change questions.
+- Set a focus length under Assist, Reminders, Proactive alerts and quiet hours. Keep Jarvis open for alerts.
+- Screen help sends the reviewed image to Gemini even with another chat provider. Redact sensitive areas before sending. Check progress can include the previous goal, question and answer.
+- Hands-free listening starts off. Turn it on explicitly in the dashboard. Voice loading adapts to available RAM. Cold starts can take longer. Offline benchmarks measure local logic only.
+
+## Privacy and troubleshooting
+
+Chat and relevant context go to the selected model. Google tools, screen analysis and web searches can still use the internet. Do not share session links or pairing codes. Review reports before sharing. The optional phone companion should only be used on a trusted network. Home Wi-Fi mode uses unencrypted HTTP and Windows may block it. Leave it off if unavailable. The setup script does not change firewall rules or certificate trust.
+
+If a browser fails to open, check the default browser. If port 8787 is occupied, close your previous launcher before retrying. If setup cannot find Python, check python -V or py -3.13 -V. Use a fresh folder if a previous virtual environment has the wrong version. For a key error check the chosen provider. A menu key marked configured has not necessarily passed an API test.
 
 ### Optional Windows privacy setup
 
@@ -31,18 +54,6 @@ After installing dependencies, close Jarvis and use these tools as a standard Wi
 2. For HTTPS, run **Enable-Jarvis-HTTPS.cmd**. Review the fingerprint before typing TRUST and approving Windows prompts. This changes your current Windows user trust store for a self-signed, non-CA server certificate for 127.0.0.1. Trust applies across ports. Restart and verify HTTPS in Data activity. Do not bypass browser warnings. Your browser may require fresh permissions.
 3. The certificate lasts 89 days from creation. Stop Jarvis and run **Remove-Jarvis-HTTPS.cmd** to remove trust and return to loopback HTTP. Run setup again to renew.
 
-## Start with text
-
-Use 64-bit Python 3.13 on Windows, a recent Chrome or Edge browser, and PowerShell in the extracted project folder.
-
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\Start-Jarvis.cmd
-```
-
-Try **15 percent of 1000**. The local answer should be 150. Missing voice models may show a warning until you finish voice setup. Close the dashboard and press Ctrl+C in the launcher to stop the server.
-
 ### Gemini conversation
 
 Get your own key from [Google AI Studio](https://aistudio.google.com/apikey). For a session-only key, use these commands in the same PowerShell window. The four-question check uses Gemini quota and may incur charges.
@@ -51,7 +62,7 @@ Get your own key from [Google AI Studio](https://aistudio.google.com/apikey). Fo
 $secret = Read-Host "Gemini API key" -AsSecureString
 $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
 .\.venv\Scripts\python.exe -I JarvisHUD.py --quality-test
-.\Start-Jarvis.cmd
+.\Start-Jarvis.cmd  # choose option 5
 Remove-Item Env:GEMINI_API_KEY
 ```
 
@@ -76,17 +87,6 @@ Install the libraries below. Set up a desktop OAuth client with the Gmail, Calen
 .\.venv\Scripts\python.exe -m pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib
 .\Connect-Google.cmd
 ```
-
-## Privacy and permissions
-
-- The launcher binds to loopback. Keep the dashboard URL private. Do not expose the server to the public internet.
-- Speech processing runs locally. Gemini conversations can send transcripts, context and tool results to Google. Web searches and browsing contact external services.
-- Desktop tools can open apps and websites, find files, control media and lock the screen. Some actions run immediately. Review confirmation cards before approving changes.
-- Local databases, logs and Google tokens use the JarvisVoiceConsole data folder. The browser can retain preferences, and generated greetings may be cached next to the launcher. Never commit credentials, recordings or session links.
-
-## Development
-
-Run `.\.venv\Scripts\python.exe -m unittest -v test_console` for offline smoke tests. Report bugs with Windows and Python versions and redacted reproduction steps. Keep sensitive details out of public issues.
 
 ## License
 

@@ -147,6 +147,12 @@ def open_url(url: str) -> dict:
 
 
 def open_app(name: str) -> dict:
+    raw = str(name or "").strip().strip('"')
+    # A file path was passed as an app name: open it as a file (same safety rules as open_file).
+    if re.search(r"[\\/]", raw) and re.search(r"\.[A-Za-z0-9]{1,5}$", raw):
+        if _risk_open_file({"path": raw}) == "auto":
+            return open_file(raw)
+        return {"error": "That is a file, not an app. Use open_file with the full path so Sir can confirm it."}
     n = re.sub(r"(?i)^(the|my)\s+|\s+(app|application|website|site|please)$", "", str(name or "").strip().lower()).strip(" .!?")
     if not n:
         return {"error": "Which application, Sir?"}
@@ -169,6 +175,48 @@ def open_app(name: str) -> dict:
     except OSError as exc:
         return {"error": f"Windows could not open {n}: {_clip(exc, 120)}"}
     return {"error": f"I could not find an application called {n!r} on this PC."}
+
+
+def _client_phone(name: str) -> str:
+    """Find a phone number for a client name in the local Studio tracker."""
+    import sqlite3
+    from contextlib import closing
+    db = HOME / "AppData/Local/JarvisVoiceConsole/studio-clients.sqlite3"
+    if not db.exists() or not name:
+        return ""
+    with closing(sqlite3.connect(db, timeout=3)) as con:
+        for company, contact in con.execute("SELECT company, contact FROM clients"):
+            text = f"{company} {contact}".lower()
+            if all(word in text for word in name.lower().split()[:3]):
+                m = re.search(r"(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}", contact or "")
+                if m:
+                    return m[0]
+    return ""
+
+
+def whatsapp_message(to: str = "", message: str = "") -> dict:
+    """Open WhatsApp with the message typed in. Sir checks it and presses Send himself."""
+    text = str(message or "").replace("\\n", "\n").strip()
+    if not text:
+        return {"error": "What should the message say?"}
+    if len(text) > 1500:
+        return {"error": "That message is too long for a quick WhatsApp. Please shorten it."}
+    who = str(to or "").strip()
+    digits = re.sub(r"\D", "", who)
+    if len(digits) < 10 and who:
+        digits = re.sub(r"\D", "", _client_phone(who))
+    if len(digits) == 10:
+        digits = "91" + digits
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = "91" + digits[1:]
+    if digits and not 11 <= len(digits) <= 15:
+        return {"error": f"{who} does not look like a valid phone number."}
+    url = "https://api.whatsapp.com/send?" + urllib.parse.urlencode({**({"phone": digits} if digits else {}), "text": text})
+    opened = open_url(url)
+    if "error" in opened:
+        return opened
+    target = f"+{digits}" if digits else (f"{who} (no number saved, so pick the chat in WhatsApp)" if who else "the contact you choose")
+    return {"message": f"WhatsApp is open with the message for {target}. Check it and press Send yourself. Nothing was sent."}
 
 
 def open_web_search(query: str) -> dict:
@@ -337,28 +385,79 @@ def audit_request(text):
         return "full"
     if re.search(r"\b(storage audit|scan storage|scan my storage|disk scan|scan downloads|duplicate files|find duplicates|unnecessary files|cleanup candidates|storage scan|disk audit)\b", query):
         return "storage"
-    if re.search(r"\b(ram audit|check (my )?(ram|memory)|ram usage|memory audit|why is my (pc|laptop|computer) (so )?slow|ram check)\b", query):
+    if re.search(r"\b(performance check|performance audit|startup audit|ram audit|check (my )?(ram|memory)|ram usage|memory audit|why is my (pc|laptop|computer) (so )?slow|ram check)\b", query):
         return "ram"
+
+
+def startup_inventory():
+    """Names only. Do not display or retain command lines, paths or registry values."""
+    if os.name != "nt":
+        return ["Startup inventory requires Windows."]
+    import winreg
+    lines = ["", "Startup registrations (may be disabled)"]
+    for scope, hive, sub in [
+        ("User",winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        ("PC",winreg.HKEY_LOCAL_MACHINE,r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        ("PC 32-bit",winreg.HKEY_LOCAL_MACHINE,r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run")]:
+        try:
+            with winreg.OpenKey(hive,sub,0,winreg.KEY_QUERY_VALUE) as key:
+                names = [winreg.EnumValue(key,i)[0] for i in range(winreg.QueryInfoKey(key)[1])]
+        except FileNotFoundError:
+            names=[]
+        except OSError:
+            lines.append(scope+" Run key unavailable")
+            continue
+        lines.append(scope+" Run: "+(", ".join(sorted(names)) or "none listed"))
+    for label, env in [("User","APPDATA"),("Shared","ProgramData")]:
+        if not os.environ.get(env):
+            lines.append(label+" startup folder unavailable")
+            continue
+        root=Path(os.environ[env])/"Microsoft/Windows/Start Menu/Programs/Startup"
+        try:
+            names=sorted(p.name for p in root.iterdir() if p.name.lower()!="desktop.ini" and p.is_file())
+            lines.append(label+" folder: "+(", ".join(names) or "none listed"))
+        except OSError:
+            lines.append(label+" startup folder unavailable")
+    lines.append("Review enabled status in Task Manager > Startup apps. Services and scheduled tasks are excluded.")
+    return lines
 
 
 def memory_audit(cancel):
     import psutil
-    snapshots = []
-    for i in range(3):
-        if i and cancel.wait(1):
+    from collections import defaultdict
+    samples=[]
+    grouped=defaultdict(list)
+    psutil.cpu_percent(None)
+    for i in range(4):
+        if cancel.is_set() or (i and cancel.wait(1)):
             return []
-        snapshots.append((psutil.virtual_memory(), memory_apps()))
-    vm, apps = snapshots[-1]
-    lines = ["RAM  /  Three samples, one second apart",
-             "Available MiB    " + "  |  ".join(str(round(m.available / 2**20)) for m, _ in snapshots),
-             f"{vm.percent:.0f}% used of {vm.total / 2**30:.2f} GiB",
-             "", "Latest grouped working sets (shared pages can overlap)"]
-    for name, size, count in apps[:12]:
-        lines.append(f"{size / 2**20:6.0f} MiB   {name} ({count})")
-    optional = {"chrome.exe", "msedge.exe", "claude.exe", "chatgpt.exe", "firefox.exe", "discord.exe", "teams.exe"}
-    names = [name for name, _, _ in apps if name in optional]
-    if vm.percent >= 85 and names:
-        lines.append("\nSave work and close unused windows first: " + ", ".join(names[:3]))
+        vm=psutil.virtual_memory()
+        if i:
+            samples.append((round(vm.available / 2**20),vm.percent,psutil.cpu_percent(None)))
+        for name,size,count in memory_apps():
+            grouped[name].append((size,count))
+    lines=["Performance check / local only", f"RAM {vm.total/2**30:.2f} GiB",
+           "Available MiB    RAM used    CPU busy"]
+    lines.extend(f"{free:>8}         {ram:5.1f}%      {cpu:5.1f}%" for free,ram,cpu in samples)
+    lines.append(f"Windows uptime {max(0,time.time()-psutil.boot_time())/3600:.1f} hours")
+    rows=sorted(((sum(v[0] for v in vals)/len(vals),name,len(vals),max(v[1] for v in vals))
+                 for name,vals in grouped.items()), reverse=True)
+    partial=len(rows)<12
+    if partial:
+        lines.append("Limited process visibility. Check Task Manager > Processes > Memory for a full ranking.")
+    lines+=["","Visible working sets / mean while present, peak, samples, peak process count",
+            "Shared memory may overlap. These sizes are not guaranteed savings."]
+    for size,name,n,count in rows[:12]:
+        peak=max(x[0] for x in grouped[name])
+        lines.append(f"{size/2**20:6.0f} MiB   {peak/2**20:6.0f} MiB   {n}/4   {name} ({count})")
+    if min(x[1] for x in samples)>=85:
+        lines.append("Sustained high RAM use. Save work and review unused apps or tabs first.")
+        optional={"chrome.exe","msedge.exe","claude.exe","chatgpt.exe","firefox.exe","discord.exe","teams.exe","ollama.exe"}
+        names=[name for size,name,n,count in rows if name in optional and size>=150*2**20 and n>=3]
+        if names and not partial:
+            lines.append("Review if unused: "+", ".join(names[:3]))
+    if not cancel.is_set():
+        lines.extend(startup_inventory())
     return lines
 
 
@@ -728,6 +827,7 @@ SPECS = [
     # name, group, risk, untrusted, schema, run
     ("open_app", "apps", "auto", False, _fn("open_app", "Open an application, folder (Downloads, Documents...) or a known website by name, e.g. 'chrome', 'excel', 'youtube'.", {"name": S("App, folder or site name")}, ["name"]), open_app),
     ("open_url", "web", "auto", False, _fn("open_url", "Open a web address in Chrome.", {"url": S("Full URL or domain")}, ["url"]), open_url),
+    ("whatsapp_message", "whatsapp", "confirm", False, _fn("whatsapp_message", "Draft a WhatsApp message: opens WhatsApp with the text typed in for a phone number or a client name from the tracker (or any contact Sir picks). It does NOT send; Sir presses Send.", {"to": S("Phone number, or client/contact name; empty to let Sir pick"), "message": S("The full message text")}, ["message"]), whatsapp_message),
     ("open_web_search", "web", "auto", False, _fn("open_web_search", "Show Google search results in Chrome for Sir to look at.", {"query": S("Search words")}, ["query"]), open_web_search),
     ("search_web", "web", "auto", True, _fn("search_web", "Search the web and read the top results (titles, links, snippets) to answer a question.", {"query": S("Search words")}, ["query"]), search_web),
     ("read_webpage", "web", "auto", True, _fn("read_webpage", "Read the text of a web page.", {"url": S("Page URL")}, ["url"]), read_webpage),
@@ -749,6 +849,7 @@ ROUTES = {
     "apps": r"\b(open|launch|start|close|quit|exit|app|application|program)\b|kholo|khol|band karo",
     "web": r"\b(search|google|look ?up|find out|website|web|internet|online|news|weather|price|rate|who is|what is|latest|today'?s|url|link|page|browse|chrome|youtube)\b|https?://|\.(com|in|org|net|io)\b",
     "system": r"\b(battery|cpu|ram|memory|disk|storage|space|performance|status|diagnostic|uptime|slow|process|system)\b",
+    "whatsapp": r"\b(whats ?app|wa message|message on whatsapp)\b|व्हाट्सएप",
     "media": r"\b(volume|mute|unmute|louder|quieter|sound|music|song|play|pause|resume|next|previous|track)\b|awaaz",
     "power": r"\b(lock|sleep|restart|reboot|shut ?down|power off|sign out|log ?off)\b",
     "files": r"\b(file|files|folder|document|pdf|download|downloads|desktop|note|notes|save|write|read|recycle|delete|remove)\b",
@@ -913,6 +1014,11 @@ def run_workflow(flow):
     steps = validated_steps(flow["steps"])
     if flow not in workflows({}):
         return {"error":"This workflow changed. Review it again."}
+    return run_reviewed_steps(steps)
+
+
+def run_reviewed_steps(steps):
+    steps = validated_steps(steps)
     lines = []
     for i,(action,target) in enumerate(steps,1):
         label=f"{i}. {action} / {target}"

@@ -1,4 +1,4 @@
-"""Optional Google OAuth integration. See README.md for setup and scopes."""
+"""Optional Google integration. See README.md for account setup and permissions."""
 from __future__ import annotations
 
 import datetime as dt
@@ -42,7 +42,8 @@ def libraries_ready() -> bool:
 
 
 def install_libraries() -> None:
-    raise SystemExit("Install the optional Google packages described in README.md first.")
+    print("Install the optional Google dependencies listed in README.md first.")
+    raise SystemExit(1)
 
 
 def linked() -> bool:
@@ -112,6 +113,77 @@ def get_unread_emails(max_results: int = 5, studio_only: bool = False) -> dict:
             "snippet": _clip(msg.get("snippet", ""), 160),
         })
     return {"unread_estimate": total, "shown": len(emails), "emails": emails}
+
+
+def client_last_contact(addresses) -> dict:
+    """Read-only: for each client email address, the newest message between you and them."""
+    import email.utils
+    gmail = _service("gmail", "v1")
+    me = (gmail.users().getProfile(userId="me").execute().get("emailAddress") or "").lower()
+    found = {}
+    for address in [a for a in (addresses or []) if isinstance(a, str)][:25]:
+        address = address.strip().lower()
+        if not re.fullmatch(r"[^@\s\"']+@[^@\s\"']+\.[a-z]{2,}", address):
+            continue
+        listing = gmail.users().messages().list(userId="me", q=f"from:{address} OR to:{address} newer_than:120d",
+                                                maxResults=1).execute()
+        items = listing.get("messages", [])
+        if not items:
+            found[address] = {"none": True}
+            continue
+        msg = gmail.users().messages().get(userId="me", id=items[0]["id"], format="metadata",
+                                           metadataHeaders=["From", "Subject"]).execute()
+        headers = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
+        sender = email.utils.parseaddr(headers.get("from", ""))[1].lower()
+        found[address] = {"when": int(msg.get("internalDate", "0")) // 1000,
+                          "from_them": sender != me and sender == address,
+                          "subject": _clip(headers.get("subject", ""), 90)}
+    return {"contacts": found}
+
+
+FREE_MAIL = {"gmail.com", "yahoo.com", "yahoo.co.in", "outlook.com", "hotmail.com", "live.com", "icloud.com",
+             "rediffmail.com", "proton.me", "protonmail.com", "aol.com", "ymail.com"}
+
+
+def lead_from_email(query: str = "") -> dict:
+    """Read-only: newest inbox email (optionally matching a name or word) turned into lead fields."""
+    import email.utils
+    gmail = _service("gmail", "v1")
+    q = "in:inbox -from:me " + " ".join(re.findall(r"[\w@.+-]+", str(query or ""))[:6])
+    items = gmail.users().messages().list(userId="me", q=q.strip(), maxResults=1).execute().get("messages", [])
+    if not items:
+        return {"error": "No matching email found in your inbox."}
+    msg = gmail.users().messages().get(userId="me", id=items[0]["id"], format="metadata",
+                                       metadataHeaders=["From", "Subject"]).execute()
+    headers = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
+    name, address = email.utils.parseaddr(headers.get("from", ""))
+    domain = address.split("@")[-1].lower() if "@" in address else ""
+    if domain and domain not in FREE_MAIL:
+        parts = domain.split(".")
+        label = parts[-3] if re.search(r"\.(?:co|com|org|net|ac|gov)\.[a-z]{2}$", domain) and len(parts) >= 3 else parts[-2] if len(parts) >= 2 else parts[0]
+        company = label.replace("-", " ").title()
+    else:
+        company = name or address.split("@")[0]
+    subject = re.sub(r"(?i)^(?:(?:re|fwd?|fw)\s*:\s*)+", "", headers.get("subject", "")).strip()
+    return {"company": _clip(company, 80), "contact": _clip((name + " " + address).strip(), 100),
+            "project": _clip(subject, 60), "subject": _clip(subject, 120), "snippet": _clip(msg.get("snippet", ""), 160)}
+
+
+def business_mail(days: int = 1) -> dict:
+    """Read-only: recent inbox emails that look like business (enquiries, quotes, invoices, payments)."""
+    gmail = _service("gmail", "v1")
+    days = max(1, min(int(days or 1), 7))
+    q = (f"in:inbox newer_than:{days}d -from:me -category:promotions -category:social "
+         '{enquiry inquiry quote quotation proposal invoice payment pricing rates order booking "price list"}')
+    listing = gmail.users().messages().list(userId="me", q=q, maxResults=10).execute()
+    rows = []
+    for item in listing.get("messages", []):
+        msg = gmail.users().messages().get(userId="me", id=item["id"], format="metadata",
+                                           metadataHeaders=["From", "Subject"]).execute()
+        h = {x["name"].lower(): x["value"] for x in msg.get("payload", {}).get("headers", [])}
+        rows.append({"from": _clip(h.get("from", ""), 60), "subject": _clip(h.get("subject", ""), 90),
+                     "unread": "UNREAD" in msg.get("labelIds", [])})
+    return {"emails": rows, "estimate": listing.get("resultSizeEstimate", len(rows))}
 
 
 def get_todays_schedule() -> dict:
@@ -301,6 +373,17 @@ def create_calendar_event(title: str, start: str, end: str = "", duration_minute
     return {"message": f"Booked '{body['summary']}' for {_fmt(begin)}.", "link": ev.get("htmlLink", "")}
 
 
+def phone_alert(title: str, due: int) -> dict:
+    """A 5-minute 'JARVIS reminder' event with a pop-up at the exact time, so the phone's Google Calendar app notifies Sir."""
+    begin = dt.datetime.fromtimestamp(int(due)).astimezone()
+    body = {"summary": "\u23f0 " + str(title or "Reminder")[:180], "description": "Reminder from JARVIS.",
+            "start": {"dateTime": begin.isoformat()}, "end": {"dateTime": (begin + dt.timedelta(minutes=5)).isoformat()},
+            "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 0}]},
+            "transparency": "transparent"}
+    _service("calendar", "v3").events().insert(calendarId="primary", body=body, sendUpdates="none").execute()
+    return {"message": "Phone alert added to Google Calendar."}
+
+
 def update_calendar_event(event: str, new_start: str = "", new_end: str = "", new_title: str = "",
                           event_id: str = "", notify: bool = False) -> dict:
     cal = _service("calendar", "v3")
@@ -376,7 +459,10 @@ def create_gmail_draft(to, subject: str, body: str) -> dict:
     msg = EmailMessage()
     msg["To"] = ", ".join(people)
     msg["Subject"] = str(subject or "")[:250]
-    msg.set_content(str(body or ""))
+    text = str(body or "")
+    if "\\n" in text:  # the model sometimes sends a literal backslash-n instead of a line break
+        text = text.replace("\\r\\n", "\n").replace("\\n", "\n")
+    msg.set_content(text)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     _service("gmail", "v1").users().drafts().create(userId="me", body={"message": {"raw": raw}}).execute()
     return {"message": f"Draft to {', '.join(people)} saved in Gmail Drafts. Review and send it yourself."}
@@ -431,6 +517,10 @@ def prepare(name: str, args: dict):
 TOOLS = {
     "get_unread_emails": get_unread_emails,
     "get_todays_schedule": get_todays_schedule,
+    "client_last_contact": client_last_contact,
+    "lead_from_email": lead_from_email,
+    "business_mail": business_mail,
+    "phone_alert": phone_alert,
     "search_drive_files": search_drive_files,
     "read_drive_file": read_drive_file,
     "get_tasks": get_tasks,
@@ -539,7 +629,13 @@ def run_tool(name: str, arguments: dict | None) -> dict:
     try:
         return fn(**{k: v for k, v in args.items() if k in allowed})
     except Exception as exc:  # report, never crash the console
-        return {"error": f"{type(exc).__name__}: {_clip(str(exc), 200)}"}
+        global _creds
+        text = f"{type(exc).__name__}: {str(exc)}"
+        if "invalid_grant" in text or "RefreshError" in text or "sign-in expired" in text:
+            _creds = None
+            return {"error": "Google login expired. Close JARVIS and double-click Connect-Google.cmd to sign in again.",
+                    "relink": True}
+        return {"error": _clip(text, 200)}
 
 
 # ------------------------------------------------------------------- commands

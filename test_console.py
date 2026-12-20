@@ -6,6 +6,11 @@ import JarvisHUD as hud
 
 
 class ConsoleTests(unittest.TestCase):
+    def test_typed_multiplication(self):
+        for expr in ("12 x 3","12X3","12 × 3","12 * 3"):
+            self.assertEqual(hud.quick_answer(expr), "The answer is 36.")
+        self.assertEqual(hud.quick_answer("12 ÷ 3"), "The answer is 4.")
+
     def test_arithmetic(self):
         self.assertEqual(hud.quick_answer("15 percent of 1000"), "The answer is 150.")
         self.assertIn("undefined", hud.quick_answer("10 divided by 0"))

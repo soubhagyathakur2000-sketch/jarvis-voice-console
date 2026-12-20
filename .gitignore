@@ -24,3 +24,10 @@ jarvis-test-url.txt
 *.pfx
 *.p12
 Privacy22/
+
+Jarvis-Problem-Report-*.txt
+Jarvis-Benchmark-*.txt
+*.sqlite3-*
+*.crt
+*.der
+*.wav

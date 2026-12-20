@@ -1,10 +1,10 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0" || exit /b 1
 if not exist ".venv\Scripts\python.exe" (
-  echo Please follow the setup steps in README.md first.
-  pause
-  exit /b 1
+ echo Run Setup-Jarvis.cmd first.
+ pause
+ exit /b 1
 )
-".venv\Scripts\python.exe" -I -B -u "JarvisHUD.py"
+".venv\Scripts\python.exe" -I -B -u JarvisHUD.py --menu --free-menu
 if errorlevel 1 pause
