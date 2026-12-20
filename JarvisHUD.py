@@ -843,6 +843,8 @@ BRIEF_VIEWS = {
 def brief_command(text):
     query = re.sub(r"^(?:hey )?jarvis[,\s]+", "", text.casefold().strip(" .!?"))
     query = re.sub(r"^(?:please )?(?:(?:give|show|read) me |show |open |start )?(?:my |the |a )?", "", query)
+    if re.fullmatch(r"(?:studio )?(?:sales|lead|client) priorities|who should i (?:contact|call|follow up with) first(?: today)?|(?:aaj )?(?:sabse )?pehle kisko (?:call|contact) karu[n]?|(?:आज )?(?:सबसे )?पहले किसे कॉल करूँ[।]?", query):
+        return "priorities"
     if re.fullmatch(r"(?:studio )?(?:clients|leads|client tracker|(?:daily )?business briefing|sales pipeline|client dashboard|follow-ups)",query):
         return "clients"
     if query in {"plan my day", "daily plan", "my plan", "plan", "today's plan", "planner", "what should i work on next", "what should i do next", "aaj ka plan", "aaj ka plan batao", "project tracker", "routines"}:
@@ -1068,6 +1070,43 @@ CLIENT_DB=REMINDER_DB.with_name("studio-clients.sqlite3")
 CLIENT_STAGES=("Lead","Contacted","Proposal","Active","Completed","Lost")
 
 
+def sales_priorities(rows, now, tomorrow):
+    suggestions = {
+        "Proposal": "Ask for feedback and agree on a decision date.",
+        "Contacted": "Confirm their needs and agree on a next step.",
+        "Lead": "Introduce yourself and ask about the project.",
+        "Active": "Check the next delivery milestone."
+    }
+    ranked = []
+    for r in rows:
+        stage, due = r["stage"], r["due"]
+        if stage not in suggestions or (due and due >= tomorrow) or (not due and stage == "Active"):
+            continue
+        bucket = 2 if not due else int(due > now)
+        reason = ("Due now", "Later today", "No follow-up scheduled")[bucket]
+        action = "Review your saved next step." if r["nextstep"] else suggestions[stage]
+        key = (bucket, due or 0, tuple(suggestions).index(stage), -(r["amount"] or 0), r["company"].casefold(), r["id"])
+        ranked.append((key, dict(id=r["id"], reason=reason, action=action)))
+    return [item for _, item in sorted(ranked)[:3]]
+
+
+def sales_readout(data):
+    records = {r["id"]: r for r in data["items"]}
+    if not records:
+        return "Your client tracker is empty. Add a lead in Clients."
+    if not data["priorities"]:
+        return "No open follow-ups due today or unscheduled sales leads."
+    lines = []
+    for item in data["priorities"]:
+        r = records[item["id"]]
+        timing = item["reason"]
+        if timing == "Later today":
+            import datetime as dt
+            timing += " at " + dt.datetime.fromtimestamp(r["due"]).strftime("%I:%M %p")
+        lines.append(f"{r['company']} ({timing}). {item['action']}".rstrip(".") + ".")
+    return "First up: " + " ".join(lines)
+
+
 def clients(data):
     from contextlib import closing
     import datetime as dt
@@ -1115,7 +1154,7 @@ def clients(data):
     active=sum(r["stage"]=="Active" for r in rows)
     late=sum(bool(r["due"] and r["due"]<=now) for r in rows)
     today=sum(bool(r["due"] and now<r["due"]<tomorrow) for r in rows)
-    return dict(items=rows,stages=CLIENT_STAGES,value=sum(r["amount"] or 0 for r in pipeline),
+    return dict(items=rows,priorities=sales_priorities(rows,now,tomorrow),stages=CLIENT_STAGES,value=sum(r["amount"] or 0 for r in pipeline),
                 summary=f"Studio has {len(pipeline)} open opportunities and {active} active projects. Follow-ups due now: {late}. Later today: {today}.")
 
 
@@ -1602,6 +1641,11 @@ async def chat(req):
             await emit({"done": True})
             return out
         view = brief_command(last)
+        if view=="priorities":
+            result=await asyncio.to_thread(clients,{})
+            await emit({"clients":result,"text":sales_readout(result)})
+            await emit({"done":True})
+            return out
         if view=="clients":
             result=await asyncio.to_thread(clients,{})
             await emit({"clients":result,"text":result["summary"]})
@@ -2233,6 +2277,10 @@ body.compact{background:#040b14}
 #clientPane #clientValue{color:var(--ice)}
 #clientPane #clientError{color:var(--gold)}
 #clientPane #clientNew,#clientPane #clientSave,#clientPane #copyDraft{background:var(--ice);color:#061725}
+#salesQueue{overflow:auto;max-height:23vh;color:var(--gold)}
+#salesQueue article{border-top:1px solid #294862;padding:8px 0;overflow-wrap:anywhere}
+#salesQueue small,#salesQueue strong{display:block}
+#salesQueue p{margin:4px 0;color:inherit}
 #clientRows{overflow:auto;max-height:39vh}
 #clientRows article{border-top:1px solid #294862;padding:12px 0;overflow-wrap:anywhere}
 #clientRows strong,#clientRows small{display:block;margin:5px 0}
@@ -2427,6 +2475,7 @@ body.compact{background:#040b14}
     <div class="row"><strong>Studio / Clients</strong><button id="clientNew">New lead</button></div>
     <p id="clientSummary"></p><strong id="clientValue"></strong>
     <div class="planFields"><input type="search" id="clientFilter" aria-label="Search clients" placeholder="Search clients or projects"><select id="clientStage" aria-label="Filter by stage"></select></div>
+    <div id="salesQueue"></div>
     <div id="clientRows"></div>
    </div>
    <form id="clientForm" hidden>
@@ -2438,6 +2487,13 @@ body.compact{background:#040b14}
      <label>Estimated value (INR)<input id="client_amount" type="number" min="0" max="999999999" step="1"></label>
      <label>Follow up on this PC<input type="datetime-local" id="client_due"></label>
     </div>
+    <div class="row" id="clientTimes" role="group" aria-label="Choose a follow-up time">
+     <button type="button" data-slot="hour">In 1 hour</button>
+     <button type="button" data-slot="tomorrow">Tomorrow 10 AM</button>
+     <button type="button" data-slot="monday">Next Monday 10 AM</button>
+     <button type="button" data-slot="clear">Clear time</button>
+    </div>
+    <p id="clientTiming" role="status"></p>
     <label>Next action (internal)<input id="client_nextstep" maxlength="180"></label>
     <p>Saved locally. Follow-ups appear under Reminders while Jarvis is open.</p>
     <div class="row"><button type="button" id="clientBack">Cancel</button><button id="clientSave">Save record</button></div>
@@ -3511,12 +3567,27 @@ let clientData,clientEditing;
 const clientFields=['company','contact','project','stage','amount','due','nextstep'];
 const clientField=k=>$('client_'+k);
 const inr=n=>'INR '+n.toLocaleString('en-IN');
+function salesQueue(data){
+ const box=$('salesQueue');box.replaceChildren();
+ if(!data?.priorities?.length)return;
+ briefText(box,'strong','Top follow-ups / All clients');
+ for(const item of data.priorities){
+  const r=data.items.find(row=>row.id===item.id);
+  if(!r)continue;
+  const card=briefText(box,'article','');
+  briefText(card,'small',item.reason+(r.due?' / '+new Date(r.due*1000).toLocaleString():'')+' / '+r.stage);
+  briefText(card,'strong',r.company+(r.project?' / '+r.project:''));
+  briefText(card,'p',r.nextstep||item.action);
+  briefText(card,'button','Review').onclick=()=>clientEdit(r);
+  briefText(card,'button','Schedule').onclick=()=>{clientEdit(r);clientField('due').focus()}
+ }
+}
 function clientList(){
  $('clientForm').hidden=$('draftBox').hidden=true;
  $('clientMain').hidden=false;
  $('clientForm').reset();$('clientDraft').value='';clientEditing=null;
  $('clientError').textContent='';
- const list=$('clientRows');list.replaceChildren();
+ const list=$('clientRows');list.replaceChildren();salesQueue(clientData && !$('clientFilter').value.trim() && !$('clientStage').value ? clientData : null);
  if(!clientData)return;
  const q=$('clientFilter').value.trim().toLowerCase(),stage=$('clientStage').value;
  const rows=clientData.items.filter(r=>(!stage||r.stage===stage)&&[r.company,r.project,r.contact].join(' ').toLowerCase().includes(q));
@@ -3540,15 +3611,49 @@ function clientList(){
  }
  if(!rows.length)list.textContent=clientData.items.length?'No matches.':'Add a lead to schedule your first follow-up.'
 }
+function clientStamp(d){
+ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
+}
+function clientSlot(slot,now=new Date()){
+ if(slot==='clear')return '';
+ const d=new Date(now);
+ if(slot==='hour')d.setTime(Math.ceil(now.getTime()/60000)*60000+3600000);
+ else{
+  d.setDate(d.getDate()+(slot==='monday'?((8-d.getDay())%7||7):1));
+  d.setHours(10,0,0,0)
+ }
+ return clientStamp(d)
+}
+function clientPreview(){
+ const field=clientField('due'),note=$('clientTiming'),v=field.value;
+ field.setCustomValidity('');
+ if(!v){note.textContent=clientEditing?.due?'Save record to remove this reminder.':'';return}
+ const d=new Date(v);
+ if(!Number.isFinite(d.getTime())||clientStamp(d)!==v){
+  note.textContent='Choose a valid local date and time.';
+  field.setCustomValidity(note.textContent);return
+ }
+ const clashes=(clientData?.items||[]).filter(r=>r.id!==clientEditing?.id && r.due && Math.abs(r.due*1000-d.getTime())<900000);
+ note.textContent=d.toLocaleString([], {weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+
+  (d.getTime()<=Date.now()?' · Already due.':'')+
+  (clashes.length?' · Another client follow-up is less than 15 minutes away.':'')
+}
+$('clientTimes').onclick=e=>{
+ const slot=e.target.dataset.slot;
+ if(!slot)return;
+ clientField('due').value=clientSlot(slot);
+ clientPreview()
+};
+clientField('due').oninput=clientPreview;
 function clientEdit(r){
  clientEditing=r;
  $('clientMain').hidden=true;$('clientForm').hidden=false;
  for(const k of clientFields)clientField(k).value=r?.[k]??(k==='stage'?'Lead':'');
  if(r?.due){
   const d=new Date(r.due*1000);
-  clientField('due').value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
+  clientField('due').value=clientStamp(d)
  }
- clientField('company').focus()
+ clientPreview();clientField('company').focus()
 }
 function clientDraftFor(r,proposal){
  $('clientMain').hidden=true;$('draftBox').hidden=false;
@@ -3603,7 +3708,7 @@ $('clientForm').onsubmit=e=>{
  loadClients({...fields,action:'save',id:clientEditing?.id,revision:clientEditing?.revision})
 };
 function clearClients(){
- clientData=clientEditing=null;
+ clientData=clientEditing=null;salesQueue(null);$('clientTiming').textContent='';clientField('due').setCustomValidity('');
  $('clientPane').inert=false;
  $('clientForm').reset();$('clientDraft').value='';$('clientRows').replaceChildren();
  $('clientSummary').textContent=$('clientValue').textContent=$('clientError').textContent='';

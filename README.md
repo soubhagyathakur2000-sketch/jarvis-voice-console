@@ -4,6 +4,16 @@ A Windows desktop assistant with a browser dashboard, local speech recognition a
 
 **Status** \u00b7 Experimental Windows release. Run as a standard user on a trusted personal computer. This project publishes the custom console built alongside [OpenJarvis](https://github.com/open-jarvis/OpenJarvis). It runs in its own Python environment.
 
+## Client priorities and scheduling (Phases 43 and 44)
+
+This update brings two features from the desktop build to the public console.
+
+- Type or say **Sales priorities**, **Who should I contact first?** or **आज सबसे पहले किसे कॉल करूँ?** to see up to three follow-ups. Clear client filters to see the shortlist.
+- Jarvis ranks due reminders first, then reminders later today, then unscheduled proposals, contacted leads and new leads. It skips completed and lost records. Internal next steps appear on screen and stay out of the spoken shortlist.
+- Choose **Schedule** to select a local time, use a preset or clear a reminder. Jarvis warns about other client reminders less than 15 minutes away. Only **Save record** makes the change. Keep the console open for reminders. No messages are sent to clients.
+
+Existing users can stop Jarvis, update the source and restart. These two features require no extra dependencies. Run the offline checks with python -m unittest discover and, with Node.js installed, node slots.cjs and node queue.cjs.
+
 ## Phase 22 | Voice and privacy
 
 Existing users should stop the launcher, update the source and rerun the requirements installation below.

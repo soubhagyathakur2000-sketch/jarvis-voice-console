@@ -1,0 +1,17 @@
+const assert=require('assert'),src=require('fs').readFileSync(__dirname+'/JarvisHUD.py','utf8');
+const elements={},$=id=>elements[id]??={value:'',focus(){},setCustomValidity(v){this.error=v}};
+const clientField=k=>$('client_'+k),clientFields=['company','stage','due'];
+let clientEditing,clientData={items:[]};
+eval(src.slice(src.indexOf('function clientStamp('),src.indexOf('function clientDraftFor(')));
+assert.equal(clientSlot('hour',new Date(2026,11,31,23,30)),'2027-01-01T00:30');
+assert.equal(clientSlot('tomorrow',new Date(2028,1,28)),'2028-02-29T10:00');
+assert.equal(clientSlot('monday',new Date(2026,11,20)),'2026-12-21T10:00');
+assert.equal(clientSlot('monday',new Date(2026,11,21)),'2026-12-28T10:00');
+const due=new Date(2030,1,1,12).getTime()/1000,r=Object.freeze({id:1,due});
+clientData.items=[r];clientEdit(r);assert(!$('clientTiming').textContent.includes('15 minutes'));
+clientData.items.push({id:2,due:due+899});clientPreview();assert($('clientTiming').textContent.includes('15 minutes'));
+clientData.items[1].due++;clientPreview();assert(!$('clientTiming').textContent.includes('15 minutes'));
+for (const slot of ['hour','tomorrow','monday','clear'])$('clientTimes').onclick({target:{dataset:{slot}}});
+assert.equal(clientField('due').value,'');assert($('clientTiming').textContent.includes('remove'));assert.equal(r.due,due);
+clientEdit(null);assert.equal($('clientTiming').textContent,'');
+console.log('PASS presets, dates, conflict boundaries, review and reset');
