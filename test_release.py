@@ -13,13 +13,22 @@ ROOT = Path(__file__).resolve().parent
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_installer_matches_dashboard(self):
+        self.assertIn("Phase 80", hud.HTML)
+        setup = (ROOT / "Setup-Jarvis.cmd").read_text()
+        start = (ROOT / "Install-and-Start.cmd").read_text()
+        self.assertIn('findstr /x /c:"80"', start)
+        self.assertLess(setup.index("--offline-check"), setup.index('jarvis-ready.txt" echo 80'))
+        self.assertIn("call Setup-Jarvis.cmd --batch", start)
+        self.assertIn("call Start-Jarvis.cmd", start)
+
     def test_menu_offline(self):
         child = subprocess.run(
             [sys.executable, "-I", "-B", "JarvisHUD.py", "--menu", "--free-menu"],
             cwd=ROOT, input="b\nq\n", capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(child.returncode, 0)
-        self.assertIn("JARVIS  /  63", child.stdout)
+        self.assertIn("JARVIS  /  80", child.stdout)
         self.assertEqual(child.stdout.count("PASS "), 4)
         self.assertNotIn("FAIL ", child.stdout)
 

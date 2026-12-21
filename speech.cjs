@@ -1,0 +1,21 @@
+const assert=require('node:assert/strict');
+const src=require('fs').readFileSync(__dirname+'/JarvisHUD.py','utf8');
+eval(src.slice(src.indexOf('function speechBoundary('),src.indexOf('function voiceQueue(')));
+const first=s=>s.slice(0,speechBoundary(s,true,false));
+assert.equal(first('Your meeting starts at ten'),'Your meeting starts at ');
+assert.equal(first('Your meeting starts at ten'.slice(0,25)),'');
+assert.equal(first('Hello. Welcome'),'Hello.');
+assert.equal(first('ठीक है। आगे'),'ठीक है।');
+assert.equal(first('Meet Dr. Singh'),'');
+assert.equal(first('The amount due is INR 5000'),'The amount due is ');
+assert.equal(first('Your meeting is at 10:15 AM'),'Your meeting is at ');
+assert.equal(speechBoundary('Your meeting starts at ten',false,false),0);
+assert.equal(speechBoundary('Okay',true,true),4);
+console.log('PASS streaming boundaries');
+
+assert.equal(first('Are you ready?'),'Are you ready?');
+assert.equal(first('Done!'),'Done!');
+assert.equal(first('ठीक है।'),'ठीक है।');
+assert.equal(first('Total is 3.'),'');
+assert.equal(first('See https://a.org?'),'');
+console.log('PASS immediate sentence endings with decimal and URL safeguards');

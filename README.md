@@ -1,10 +1,14 @@
-# Jarvis Voice Console · Phase 63
+# Jarvis Voice Console · Phase 80
 
 Windows assistant for English, Hindi and Hinglish. Run a local check, use the model picker, or start Groq Auto with a temporary key. The public build uses a generic greeting and a separate JarvisVoiceConsole data folder. The package contains source code and tests. Bring your own API access and optional voice models.
 
 [Download the Windows source ZIP](https://github.com/soubhagyathakur2000-sketch/jarvis-voice-console/archive/refs/heads/main.zip) · [Release notes](CHANGELOG.md) · [Windows checks](https://github.com/soubhagyathakur2000-sketch/jarvis-voice-console/actions)
 
-## First run on Windows
+## Quick start on Windows
+
+Install 64-bit Python 3.13, extract the ZIP to a new writable folder and double-click **Install-and-Start.cmd**. It runs setup once and opens the model menu. Press B for a local check or Q to exit. To use Groq without saving a key, exit the menu and open Start-Groq.cmd. For a repair, run Setup-Jarvis.cmd. For updates, extract a fresh folder. Keep your previous folder until the new version works.
+
+## Manual setup on Windows
 
 1. Install 64-bit Python 3.13 with the Windows launcher or add Python to PATH. Use a standard Windows account and a recent Chrome or Edge browser.
 2. Extract the entire ZIP to a new writable folder. Keep the files together. Stop any older Jarvis session with Ctrl+C before launching this one.

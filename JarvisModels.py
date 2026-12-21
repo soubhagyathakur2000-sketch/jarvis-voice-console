@@ -56,7 +56,7 @@ def select_profile(h):
         ('openai','OpenAI       GPT-5.4 mini (API billing)'),
         ('claude','Claude       Haiku 4.5 (API billing)'),
         ('ollama','Ollama       '+(h.setting("JARVIS_OLLAMA_MODEL") or h.PROFILES["ollama"][1])+' (local chat)')]
-    print('\n  JARVIS  /  63     Choose a conversation model\n')
+    print('\n  JARVIS  /  80     Choose a conversation model\n')
     if free:
         print("  Provider plans, quotas and billing settings apply. Check before use.")
         print("  The startup check reads the model list without sending your chat.")

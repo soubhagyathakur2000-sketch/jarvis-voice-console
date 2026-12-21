@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const src=require('fs').readFileSync((process.argv[2]||__dirname)+'/JarvisHUD.py','utf8');
+let announced=new Set();
+eval(src.slice(src.indexOf('function snoozeChoices('),src.indexOf('function renderReminders(')));
+const a={id:1,due:100},b={id:-1,due:110};
+assert.deepEqual(snoozeChoices([a,{due:710}],100000).map(c=>c.nearby),[true,false,false]);
+assert.equal(dueCue([a],false),false);
+assert.equal(dueCue([a],true),true);
+assert.equal(dueCue([a],true),false);
+assert.equal(dueCue([a,b],false),false);
+assert.equal(dueCue([a,b],true),true);
+assert.equal(dueCue([b],true),false);
+assert.equal(dueCue([],true),false);
+assert.equal(dueCue([{...a,due:700}],true),true);
+console.log('PASS snooze choices and delayed reminder chimes');

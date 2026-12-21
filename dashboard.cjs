@@ -1,0 +1,31 @@
+'use strict';
+const assert=require('node:assert/strict');
+const src=require('fs').readFileSync((process.argv[2]||__dirname)+'/JarvisHUD.py','utf8');
+const nodes={};
+let gates=0;
+const gateMode=()=>gates++;
+function $(id){
+ assert(src.includes('id="'+id+'"'),id);
+ return nodes[id]??={dataset:{},showModal(){this.open=true},close(){this.open=false;this.onclose()}};
+}
+assert(src.includes('>Phase 80</button>'));
+const update=eval(src.slice(src.indexOf('function updateBuild('),src.indexOf("$('activityOpen').onclick"))+';updateBuild');
+$('buildOpen').onclick();
+assert($('buildPanel').open);
+update({chat:'Configured',brain:'Groq / example',cpu:0,available:744,processMiB:43});
+assert.equal($('buildState').dataset.ready,'no');
+assert.equal($('buildCpu').textContent,'0%');
+assert.equal($('buildRam').textContent,'744 MiB');
+assert.equal($('buildServer').textContent,'43 MiB');
+assert.equal($('buildBrain').textContent,'Groq / example');
+update(null);
+assert($('buildDetails').hidden);
+update({chat:'Ready',ear:'Standby',voice:'Loading'});
+assert(!$('buildDetails').hidden);
+assert.equal($('buildState').dataset.ready,'yes');
+assert.equal($('buildCpu').textContent,'—');
+assert.equal($('buildVoice').textContent,'Loading');
+$('buildClose').onclick();
+assert.equal(gates,2);
+assert(!$('buildPanel').open);
+console.log('PASS version, chat state, resource readings, disconnect and recovery');
